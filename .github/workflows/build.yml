@@ -21,6 +21,7 @@ jobs:
           G=android/app/build.gradle
           sed -i 's/flutter\.minSdkVersion/26/; s/flutter\.targetSdkVersion/28/' $G
           printf '\nandroid {\n lint { checkReleaseBuilds false }\n packagingOptions { jniLibs { useLegacyPackaging true } }\n}\n' >> $G
+          echo 'dependencies { implementation "androidx.core:core-ktx:1.13.1" }' >> $G
       - name: Fetch proot
         working-directory: app
         run: |
