@@ -1,7 +1,31 @@
 name: Build APK
 on: [push, workflow_dispatch]
 jobs:
+  # البيئة تُبنى على معالج ARM حقيقي (المحاكاة كانت تنهار)
+  rootfs:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip project
+        run: unzip -oq project.zip -d app
+      - name: Build Linux environment (node, python, git ...)
+        run: |
+          set -e
+          docker run --name rf -v "$PWD/app/tools:/tools:ro" alpine:3.22 sh /tools/rootfs.sh
+          docker export rf -o /tmp/rf.tar
+          mkdir -p /tmp/rf
+          sudo tar -xf /tmp/rf.tar -C /tmp/rf --numeric-owner
+          sudo rm -rf /tmp/rf/.dockerenv /tmp/rf/tools
+          sudo tar --hard-dereference -czf rootfs.bin -C /tmp/rf .
+          sudo chown $USER rootfs.bin
+          ls -lh rootfs.bin
+      - uses: actions/cache/save@v4
+        with:
+          path: rootfs.bin
+          key: rootfs-${{ github.run_id }}
+
   build:
+    needs: rootfs
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -11,8 +35,6 @@ jobs:
         with: {distribution: temurin, java-version: '17'}
       - uses: subosito/flutter-action@v2
         with: {flutter-version: '3.24.5', channel: stable}
-      - uses: docker/setup-qemu-action@v3
-        with: {platforms: arm64}
       - name: Prepare Android
         working-directory: app
         run: |
@@ -24,18 +46,16 @@ jobs:
           sed -i 's/flutter\.minSdkVersion/26/; s/flutter\.targetSdkVersion/28/' $G
           printf '\nandroid {\n lint { checkReleaseBuilds false }\n packagingOptions { jniLibs { useLegacyPackaging true } }\n aaptOptions { noCompress "bin" }\n signingConfigs { debug { storeFile file("../../debug.keystore")\n storePassword "android"\n keyAlias "androiddebugkey"\n keyPassword "android" } }\n}\n' >> $G
           echo 'dependencies { implementation "androidx.core:core-ktx:1.13.1" }' >> $G
-      - name: Build Linux environment (node, python, git ...)
-        working-directory: app
+      - name: Restore Linux environment
+        uses: actions/cache/restore@v4
+        with:
+          path: rootfs.bin
+          key: rootfs-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - name: Add environment to APK
         run: |
-          set -e
-          docker run --platform linux/arm64 --name rf -v "$PWD/tools:/tools:ro" alpine:3.22 sh /tools/rootfs.sh
-          docker export rf -o /tmp/rf.tar
-          mkdir -p /tmp/rf android/app/src/main/assets
-          sudo tar -xf /tmp/rf.tar -C /tmp/rf --numeric-owner
-          sudo rm -rf /tmp/rf/.dockerenv /tmp/rf/tools
-          sudo tar --hard-dereference -czf android/app/src/main/assets/rootfs.bin -C /tmp/rf .
-          sudo chown $USER android/app/src/main/assets/rootfs.bin
-          ls -lh android/app/src/main/assets/rootfs.bin
+          mkdir -p app/android/app/src/main/assets
+          mv rootfs.bin app/android/app/src/main/assets/rootfs.bin
       - name: Fetch proot
         working-directory: app
         run: |
